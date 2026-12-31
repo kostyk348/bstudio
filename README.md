@@ -10,6 +10,12 @@
 
 `bstudio` is the "studio" view of the agent workspace: black CRT background, phosphor cyan/magenta/amber, scanlines, stat cards and five panels. It is a **static snapshot** — run `bstudio build` (or from cron) to regenerate `studio.html`; there is no server, no JavaScript, no external fonts or images.
 
+## Demo
+
+<p align="center"><img src="docs/demo.svg" alt="bstudio terminal demo" width="100%"></p>
+
+<p align="center"><img src="docs/flow.svg" alt="bstudio pipeline" width="100%"></p>
+
 ## Build and run
 
 ```sh
