@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>bstudio // agent deck</title>
+<style>
+:root{--bg:#04070a;--panel:#071016;--line:#123039;--ink:#c9ffe6;--dim:#4d7b84;--cy:#00f0ff;--mg:#ff2bd6;--am:#ffb000;--gr:#39ff88;--rd:#ff3b5c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-x:hidden}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;z-index:9;background:repeating-linear-gradient(0deg,rgba(0,240,255,.05) 0 1px,transparent 1px 3px)}
+body:after{content:"";position:fixed;inset:0;pointer-events:none;z-index:10;background:radial-gradient(ellipse at 50% 40%,transparent 55%,rgba(0,0,0,.55) 100%)}
+.wrap{max-width:1180px;margin:0 auto;padding:28px 20px 60px;position:relative;z-index:1}
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:22px}
+h1{margin:0;font-size:30px;letter-spacing:6px;color:var(--cy);text-shadow:2px 0 var(--mg),-2px 0 rgba(0,240,255,.6);font-weight:700}
+h1 small{display:block;font-size:11px;letter-spacing:3px;color:var(--dim);text-shadow:none;font-weight:400;margin-top:6px}
+.meta{text-align:right;color:var(--dim);font-size:11px;letter-spacing:2px}.meta b{color:var(--am);font-weight:400}
+.cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:22px}
+.card{background:var(--panel);border:1px solid var(--line);padding:12px 14px;position:relative}
+.card:before,.card:after{content:"";position:absolute;width:8px;height:8px;border:1px solid var(--cy);opacity:.6}.card:before{top:-1px;left:-1px;border-right:0;border-bottom:0}.card:after{bottom:-1px;right:-1px;border-left:0;border-top:0}
+.card .k{font-size:10px;letter-spacing:2px;text-transform:uppercase}.card .v{font-size:26px;font-weight:700;color:var(--ink);margin:2px 0}.card .n{font-size:10px;color:var(--dim);letter-spacing:1px}
+section{background:var(--panel);border:1px solid var(--line);margin-bottom:18px;padding:14px 16px}
+section h2{margin:0 0 10px;font-size:12px;letter-spacing:3px;color:var(--mg);text-transform:uppercase;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:12px}th{text-align:left;color:var(--dim);font-weight:400;letter-spacing:1.5px;border-bottom:1px solid var(--line);padding:4px 6px;font-size:10px;text-transform:uppercase}td{border-bottom:1px solid #0c2129;padding:4px 6px;vertical-align:top}td.ok{color:var(--gr)}td.err{color:var(--rd)}td.cy{color:var(--cy)}td.am{color:var(--am)}td.dim{color:var(--dim)}
+.row{display:flex;align-items:center;gap:10px;margin:4px 0}.lbl{width:220px;color:var(--dim);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.num{color:var(--am);font-size:12px}
+footer{color:var(--dim);font-size:11px;letter-spacing:1.5px;border-top:1px solid var(--line);padding-top:12px;display:flex;justify-content:space-between;gap:12px}
+@media(max-width:860px){.cards{grid-template-columns:repeat(2,1fr)}.lbl{width:120px}}
+</style></head><body><div class="wrap">
+<header><h1>B-STUDIO<small>// AGENT DECK // NEURAL LINK ACTIVE</small></h1><div class="meta">HOST <b>lain-brnhxx</b><br>TADD <b>LINK</b> · bstudio <b>v0.1.0</b></div></header>
+<div class="cards">
+<div class="card"><div class="k" style="color:--cy">tadd sessions</div><div class="v">2</div><div class="n">live terminals</div></div>
+<div class="card"><div class="k" style="color:--gr">tadd blocks</div><div class="v">7</div><div class="n">recent command blocks</div></div>
+<div class="card"><div class="k" style="color:--am">museum</div><div class="v">83</div><div class="n">archive entries</div></div>
+<div class="card"><div class="k" style="color:--mg">mail ring</div><div class="v">0</div><div class="n">0 pending · 0 delivered</div></div>
+<div class="card"><div class="k" style="color:--cy">bsup units</div><div class="v">0</div><div class="n">supervised processes</div></div>
+</div>
+<section><h2>TADD // sessions</h2><table><tr><th>name</th><th>size</th><th>state</th><th>pid</th><th>panes</th><th>title</th></tr>
+<tr><td class="cy">agent</td><td>120x32</td><td class="ok">alive</td><td class="dim">21201</td><td>1</td><td class="dim">lain@lain-brnhxx:~/.hermes/profiles/forgessa/workspace/repos/btadd</td></tr>
+<tr><td class="cy">main</td><td>120x32</td><td class="ok">alive</td><td class="dim">21203</td><td>1</td><td class="dim">lain@lain-brnhxx:~</td></tr>
+</table></section>
+<section><h2>TADD // recent blocks</h2><table><tr><th>id</th><th>exit</th><th>time</th><th>command</th></tr>
+<tr><td class="dim">p0-b9</td><td class="ok">0</td><td class="dim">0ms</td><td>echo sidecar-smoke-ok</td></tr>
+<tr><td class="dim">p0-b8</td><td class="ok">0</td><td class="dim">0ms</td><td>echo sidecar-smoke-ok</td></tr>
+<tr><td class="dim">p0-b7</td><td class="ok">0</td><td class="dim">0ms</td><td>echo sidecar-smoke-ok</td></tr>
+<tr><td class="dim">p0-b6</td><td class="ok">0</td><td class="dim">0ms</td><td>echo sidecar-smoke-ok</td></tr>
+<tr><td class="dim">p0-b5</td><td class="ok">0</td><td class="dim">0ms</td><td>echo sidecar-tadd-ok</td></tr>
+<tr><td class="dim">p0-b4</td><td class="ok">0</td><td class="dim">1ms</td><td>echo btadd-installed-ok</td></tr>
+<tr><td class="dim">p0-b3</td><td class="ok">0</td><td class="dim">0ms</td><td>printf &quot;a\nb\nc\n&quot;</td></tr>
+</table></section>
+<section><h2>MUSEUM // archive digests</h2>
+<div class="row"><span class="lbl">lost-ideas-1980s-2000s.json</span><svg width="420" height="14" viewBox="0 0 420 14"><rect x="0" y="0" width="420" height="14" rx="2" fill="#08161a"/><rect x="0" y="0" width="400" height="14" rx="2" fill="#ffb000"/></svg><span class="num">35</span></div>
+<div class="row"><span class="lbl">portfolio-review.json</span><svg width="420" height="14" viewBox="0 0 420 14"><rect x="0" y="0" width="420" height="14" rx="2" fill="#08161a"/><rect x="0" y="0" width="379" height="14" rx="2" fill="#ffb000"/></svg><span class="num">33</span></div>
+<div class="row"><span class="lbl">rfc-graveyard.json</span><svg width="420" height="14" viewBox="0 0 420 14"><rect x="0" y="0" width="420" height="14" rx="2" fill="#08161a"/><rect x="0" y="0" width="194" height="14" rx="2" fill="#ffb000"/></svg><span class="num">15</span></div>
+</section>
+<section><h2>BURING // mail ring</h2><table><tr><th>queue</th><th>count</th></tr>
+<tr><td>sq.log submitted</td><td class="am">0</td></tr>
+<tr><td>cq.log completed</td><td class="ok">0</td></tr>
+<tr><td>pending</td><td class="dim">0</td></tr>
+</table></section>
+<section><h2>BSUP // units</h2><table><tr><th>unit</th><th>status</th><th>pid</th><th>restarts</th><th>policy</th></tr>
+<tr><td colspan="5" class="dim">no bsup units installed</td></tr>
+</table></section>
+<footer><span>bstudio v0.1.0 // static snapshot, regenerate with `bstudio build`</span><span>kostyk348/bstudio</span></footer>
+</div></body></html>

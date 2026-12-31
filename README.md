@@ -30,6 +30,8 @@ Output: `studio.html` in the current directory unless `--out` is given.
 
 Viewing locally: `bstudio build --out ~/studio.html && xdg-open ~/studio.html` (the page is self-contained: no external CSS, fonts, images or scripts).
 
+Live snapshot (GitHub Pages, rebuilt by hand with `bstudio build --out index.html`): **https://kostyk348.github.io/bstudio/**
+
 ### Real output
 
 ```sh
