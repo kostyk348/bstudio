@@ -28,6 +28,8 @@ museum `~/.hermes/profiles/libraressa/workspace/lost-tech-museum`,
 ring `~/.local/share/buring` (or `$BURING_RING`), bsup `~/.local/share/bsup` (or `$BSUP_DIR`).
 Output: `studio.html` in the current directory unless `--out` is given.
 
+Viewing locally: `bstudio build --out ~/studio.html && xdg-open ~/studio.html` (the page is self-contained: no external CSS, fonts, images or scripts).
+
 ### Real output
 
 ```sh
