@@ -26,6 +26,6 @@
 <text x="268" y="260" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#ff2bd6">tadd</text>
 <rect x="328" y="240" width="78" height="30" rx="15" fill="#0d141c" stroke="#ff2bd6" stroke-width="1.5"/>
 <text x="342" y="260" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" fill="#ff2bd6">agents</text>
-<text x="1216" y="292" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#7d92a3">v0.7.0</text>
+<text x="1216" y="292" text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" fill="#7d92a3">v0.7.1</text>
 </g>
 </svg>
