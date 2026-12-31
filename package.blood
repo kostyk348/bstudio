@@ -1,0 +1,6 @@
+Package {
+    name: "bstudio"
+    version: "0.1.0"
+    entry: "bstudio.main"
+    ffi: Ffi {}
+}

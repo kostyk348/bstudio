@@ -1,0 +1,580 @@
+/// bstudio — Neuromancer-style agent deck: a single HTML dashboard assembled from live tadd
+/// sessions/blocks (via taddctl), the museum archive (data + api/entries.json), the buring mail
+/// ring and the bsup unit supervisor. Zero dependencies (std only), no external assets.
+namespace bstudio
+
+const VERSION: str = "0.1.0"
+
+const USAGE: str = """
+bstudio — Neuromancer-style agent deck (zero dependencies)
+
+Usage:
+  bstudio build [--out FILE] [--tadd-sock PATH] [--session NAME] [--limit N]
+                [--museum DIR] [--ring DIR] [--bsup DIR]
+  bstudio demo -o FILE
+  bstudio help | --version
+
+Reads:
+  taddctl list / taddctl --session NAME blocks --limit N   (live terminal sessions and blocks)
+  MUSEUM/data/*.json + MUSEUM/api/entries.json             (lost-tech museum archive)
+  RING/sq.log, RING/cq.log, RING/mail/*.jsonl              (buring mail ring)
+  BSUP/units/*.toml + BSUP/state/*.json                    (bsup supervisor)
+
+Defaults: TADD_SOCK=$$TADD_SOCK or ~/.local/share/tadd/tadd.sock, session=agent, limit=8,
+MUSEUM=~/.hermes/profiles/libraressa/workspace/lost-tech-museum, RING=~/.local/share/buring,
+BSUP=~/.local/share/bsup. Output: studio.html in the current directory unless --out is given.
+"""
+
+@derive(std.Eq)
+pub struct Fail {
+    pub message: str,
+}
+
+pub fn fail_msg(m: str) -> Fail {
+    Fail { message: m.clone() }
+}
+
+pub struct Session {
+    pub name: str,
+    pub size: str,
+    pub state: str,
+    pub pid: str,
+    pub shell: str,
+    pub title: str,
+    pub panes: str,
+}
+
+pub struct Block {
+    pub id: str,
+    pub exit_code: str,
+    pub duration: str,
+    pub cmd: str,
+}
+
+pub struct Deck {
+    pub sessions: Vec<Session>,
+    pub blocks: Vec<Block>,
+    pub block_total: u64,
+    pub museum_entries: u64,
+    pub digests: Vec<(str, u64)>,
+    pub ring_sq: u64,
+    pub ring_cq: u64,
+    pub mailboxes: Vec<(str, u64)>,
+    pub units: Vec<(str, str, i64, u64, str)>,
+    pub host: str,
+    pub tadd_ok: bool,
+}
+
+fn home() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("HOME") {
+        .Some(h) => if h.is_empty() { ".".clone() } else { h.trim() },
+        .None => ".".clone(),
+    }
+}
+
+fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    match std.sys.Env.var(name.clone()) {
+        .Some(v) => if v.is_empty() { fallback.clone() } else { v.trim() },
+        .None => fallback.clone(),
+    }
+}
+
+fn default_tadd_sock() -> str needs { std.sys.Env } {
+    env_or("TADD_SOCK".clone(), std.path.join(home(), ".local/share/tadd/tadd.sock"))
+}
+
+fn default_museum() -> str needs { std.sys.Env } {
+    std.path.join(home(), ".hermes/profiles/libraressa/workspace/lost-tech-museum")
+}
+
+fn default_ring() -> str needs { std.sys.Env } {
+    env_or("BURING_RING".clone(), std.path.join(home(), ".local/share/buring"))
+}
+
+fn default_bsup() -> str needs { std.sys.Env } {
+    env_or("BSUP_DIR".clone(), std.path.join(home(), ".local/share/bsup"))
+}
+
+fn read_text(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path.clone()) ?? ""
+}
+
+fn non_empty_lines(text: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    for l in std.text.split(text.clone(), "\n") {
+        let t: str = std.text.trim(l.clone())
+        if !t.is_empty() {
+            out.push(t)
+        }
+    }
+    out
+}
+
+/// Run a shell snippet and return its stdout (empty on failure).
+fn sh(script: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("/bin/sh".clone())
+    cmd.args = ["-c".clone(), script.clone()].to_vec()
+    let res: Result<str, Fail> = try {
+        let o: std.sys.Output = std.sys.Process.run(cmd)?
+        .Ok(o.stdout.clone())
+    } catch {
+        std.sys.IoError { .. } => .Ok("".clone()),
+        std.sys.Nonzero { .. } => .Ok("".clone()),
+    }
+    match res {
+        .Ok(v) => v,
+        .Err(_) => "".clone(),
+    }
+}
+
+/// Parse one `taddctl list` line: name, size, state, pid=N, shell, title, panes=N.
+pub fn parse_session(line: str) -> Option<Session> {
+    let f: Vec<str> = std.text.split(line.clone(), "\t")
+    if f.len() < 6u64 {
+        return .None
+    }
+    let pid: str = std.text.replace(f[3].clone(), "pid=", "")
+    let panes: str = if f.len() > 6u64 { std.text.replace(f[6].clone(), "panes=", "") } else { "1".clone() }
+    .Some(Session { name: f[0].clone(), size: f[1].clone(), state: f[2].clone(), pid: pid, shell: f[4].clone(), title: f[5].clone(), panes: panes })
+}
+
+/// Parse one `taddctl blocks` line: id, pane, exit (or -), duration (or -), cmd.
+pub fn parse_block(line: str) -> Option<Block> {
+    let f: Vec<str> = std.text.split(line.clone(), "\t")
+    if f.len() < 5u64 {
+        return .None
+    }
+    .Some(Block { id: f[0].clone(), exit_code: f[2].clone(), duration: f[3].clone(), cmd: f[4].clone() })
+}
+
+fn count_lines(text: str) -> u64 {
+    non_empty_lines(text.clone()).len()
+}
+
+fn count_needle(text: str, needle: str) -> u64 {
+    let parts: Vec<str> = std.text.split(text.clone(), needle.clone())
+    if parts.len() == 0u64 {
+        0u64
+    } else {
+        parts.len() - 1u64
+    }
+}
+
+pub fn esc(s: str) -> str {
+    let t: str = std.text.replace(s.clone(), "&", "&amp;")
+    t = std.text.replace(t, "<", "&lt;")
+    t = std.text.replace(t, ">", "&gt;")
+    t = std.text.replace(t, "\"", "&quot;")
+    std.text.replace(t, "'", "&#39;")
+}
+
+pub fn collect(sock: str, session: str, limit: u64, museum: str, ring: str, bsup: str) -> Deck needs { std.sys.Fs, std.sys.Process } {
+    // tadd sessions
+    let sessions = Vec.new<Session>()
+    let sl: str = sh("taddctl --sock '${sock}' list 2>/dev/null")
+    for line in non_empty_lines(sl.clone()) {
+        match parse_session(line.clone()) {
+            .Some(s) => sessions.push(s),
+            .None => (),
+        }
+    }
+    // tadd blocks for the chosen session
+    let blocks = Vec.new<Block>()
+    let bl: str = sh("taddctl --sock '${sock}' --session '${session}' blocks --limit ${limit} 2>/dev/null")
+    for line in non_empty_lines(bl.clone()) {
+        match parse_block(line.clone()) {
+            .Some(b) => blocks.push(b),
+            .None => (),
+        }
+    }
+    let tadd_ok: bool = sessions.len() > 0u64
+    // museum
+    let entries_text: str = read_text(std.path.join(museum.clone(), "api/entries.json"))
+    let museum_entries: u64 = count_needle(entries_text.clone(), "\"id\"")
+    let digests = Vec.new<(str, u64)>()
+    let listed: Vec<std.sys.DirEntry> = std.sys.Fs.list(std.path.join(museum.clone(), "data")) ?? Vec.new<std.sys.DirEntry>()
+    for e in listed {
+        if std.text.ends_with(e.name.clone(), ".json") && e.name != "link-audit.json" && e.name != "quote-audit.json" {
+            let t: str = read_text(std.path.join(std.path.join(museum.clone(), "data"), e.name.clone()))
+            let n: u64 = count_needle(t.clone(), "\"id\"")
+            digests.push((e.name.clone(), n))
+        }
+    }
+    // buring ring
+    let ring_sq: u64 = count_lines(read_text(std.path.join(ring.clone(), "sq.log")))
+    let ring_cq: u64 = count_lines(read_text(std.path.join(ring.clone(), "cq.log")))
+    let mailboxes = Vec.new<(str, u64)>()
+    let mlisted: Vec<std.sys.DirEntry> = std.sys.Fs.list(std.path.join(ring.clone(), "mail")) ?? Vec.new<std.sys.DirEntry>()
+    for e in mlisted {
+        if std.text.ends_with(e.name.clone(), ".jsonl") {
+            let n: u64 = count_lines(read_text(std.path.join(std.path.join(ring.clone(), "mail"), e.name.clone())))
+            let who: str = std.text.replace(e.name.clone(), ".jsonl", "")
+            mailboxes.push((who, n))
+        }
+    }
+    // bsup units
+    let units = Vec.new<(str, str, i64, u64, str)>()
+    let ulisted: Vec<std.sys.DirEntry> = std.sys.Fs.list(std.path.join(bsup.clone(), "units")) ?? Vec.new<std.sys.DirEntry>()
+    for e in ulisted {
+        if std.text.ends_with(e.name.clone(), ".toml") {
+            let name: str = std.text.replace(e.name.clone(), ".toml", "")
+            let st_text: str = read_text(std.path.join(std.path.join(bsup.clone(), "state"), "${name}.json"))
+            let pid: i64 = 0i64
+            let restarts: u64 = 0u64
+            let status: str = "stopped".clone()
+            if !st_text.is_empty() {
+                let res: Result<UnitState, Fail> = try {
+                    .Ok(std.json.decode<UnitState>(st_text.clone())?)
+                } catch {
+                    std.json.Bad { .. } => .Err(fail_msg("bad state")),
+                }
+                match res {
+                    .Ok(s) => {
+                        pid = s.pid
+                        restarts = s.restarts
+                        status = s.status.clone()
+                    }
+                    .Err(_) => (),
+                }
+            }
+            let policy: str = "no".clone()
+            let ut: str = read_text(std.path.join(std.path.join(bsup.clone(), "units"), e.name.clone()))
+            if std.text.contains(ut.clone(), "\"always\"") {
+                policy = "always".clone()
+            } else if std.text.contains(ut.clone(), "\"on-failure\"") {
+                policy = "on-failure".clone()
+            }
+            units.push((name, status, pid, restarts, policy))
+        }
+    }
+    let host: str = sh("hostname 2>/dev/null")
+    Deck {
+        sessions: sessions,
+        blocks: blocks,
+        block_total: blocks.len(),
+        museum_entries: museum_entries,
+        digests: digests,
+        ring_sq: ring_sq,
+        ring_cq: ring_cq,
+        mailboxes: mailboxes,
+        units: units,
+        host: std.text.trim(host.clone()),
+        tadd_ok: tadd_ok,
+    }
+}
+
+@derive(std.Json)
+pub struct UnitState {
+    pub name: str = "",
+    pub pid: i64 = 0,
+    pub status: str = "",
+    pub restarts: u64 = 0,
+}
+
+fn stat_card(label: str, value: str, accent: str, note: str) -> str {
+    "<div class=\"card\"><div class=\"k\" style=\"color:${accent}\">${esc(label)}</div><div class=\"v\">${esc(value)}</div><div class=\"n\">${esc(note)}</div></div>\n"
+}
+
+fn bar_rows(rows: Vec<(str, u64)>, accent: str) -> str {
+    let maxv: u64 = 1u64
+    for r in rows.clone() {
+        if r.1 > maxv {
+            maxv = r.1
+        }
+    }
+    let out = ""
+    for r in rows {
+        let w: u64 = if r.1 > 0u64 { 40u64 + r.1 * 360u64 / maxv } else { 0u64 }
+        out.push("<div class=\"row\"><span class=\"lbl\">${esc(r.0.clone())}</span><svg width=\"420\" height=\"14\" viewBox=\"0 0 420 14\"><rect x=\"0\" y=\"0\" width=\"420\" height=\"14\" rx=\"2\" fill=\"#08161a\"/><rect x=\"0\" y=\"0\" width=\"${w}\" height=\"14\" rx=\"2\" fill=\"${accent}\"/></svg><span class=\"num\">${r.1}</span></div>\n")
+    }
+    out
+}
+
+/// Full standalone dashboard HTML (Neuromancer CRT: black, phosphor cyan/magenta, scanlines).
+pub fn render_html(d: Deck) -> str {
+    let link: str = if d.tadd_ok { "LINK".clone() } else { "NO LINK".clone() }
+    let pend_cls: str = if d.ring_sq > d.ring_cq { "err".clone() } else { "dim".clone() }
+    let out = "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>bstudio // agent deck</title>\n"
+    out.push("<style>\n")
+    out.push(":root{--bg:#04070a;--panel:#071016;--line:#123039;--ink:#c9ffe6;--dim:#4d7b84;--cy:#00f0ff;--mg:#ff2bd6;--am:#ffb000;--gr:#39ff88;--rd:#ff3b5c}\n")
+    out.push("*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-x:hidden}\n")
+    out.push("body:before{content:\"\";position:fixed;inset:0;pointer-events:none;z-index:9;background:repeating-linear-gradient(0deg,rgba(0,240,255,.05) 0 1px,transparent 1px 3px)}\n")
+    out.push("body:after{content:\"\";position:fixed;inset:0;pointer-events:none;z-index:10;background:radial-gradient(ellipse at 50% 40%,transparent 55%,rgba(0,0,0,.55) 100%)}\n")
+    out.push(".wrap{max-width:1180px;margin:0 auto;padding:28px 20px 60px;position:relative;z-index:1}\n")
+    out.push("header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:22px}\n")
+    out.push("h1{margin:0;font-size:30px;letter-spacing:6px;color:var(--cy);text-shadow:2px 0 var(--mg),-2px 0 rgba(0,240,255,.6);font-weight:700}\n")
+    out.push("h1 small{display:block;font-size:11px;letter-spacing:3px;color:var(--dim);text-shadow:none;font-weight:400;margin-top:6px}\n")
+    out.push(".meta{text-align:right;color:var(--dim);font-size:11px;letter-spacing:2px}.meta b{color:var(--am);font-weight:400}\n")
+    out.push(".cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:22px}\n")
+    out.push(".card{background:var(--panel);border:1px solid var(--line);padding:12px 14px;position:relative}\n")
+    out.push(".card:before,.card:after{content:\"\";position:absolute;width:8px;height:8px;border:1px solid var(--cy);opacity:.6}.card:before{top:-1px;left:-1px;border-right:0;border-bottom:0}.card:after{bottom:-1px;right:-1px;border-left:0;border-top:0}\n")
+    out.push(".card .k{font-size:10px;letter-spacing:2px;text-transform:uppercase}.card .v{font-size:26px;font-weight:700;color:var(--ink);margin:2px 0}.card .n{font-size:10px;color:var(--dim);letter-spacing:1px}\n")
+    out.push("section{background:var(--panel);border:1px solid var(--line);margin-bottom:18px;padding:14px 16px}\n")
+    out.push("section h2{margin:0 0 10px;font-size:12px;letter-spacing:3px;color:var(--mg);text-transform:uppercase;font-weight:600}\n")
+    out.push("table{width:100%;border-collapse:collapse;font-size:12px}th{text-align:left;color:var(--dim);font-weight:400;letter-spacing:1.5px;border-bottom:1px solid var(--line);padding:4px 6px;font-size:10px;text-transform:uppercase}td{border-bottom:1px solid #0c2129;padding:4px 6px;vertical-align:top}td.ok{color:var(--gr)}td.err{color:var(--rd)}td.cy{color:var(--cy)}td.am{color:var(--am)}td.dim{color:var(--dim)}\n")
+    out.push(".row{display:flex;align-items:center;gap:10px;margin:4px 0}.lbl{width:220px;color:var(--dim);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.num{color:var(--am);font-size:12px}\n")
+    out.push("footer{color:var(--dim);font-size:11px;letter-spacing:1.5px;border-top:1px solid var(--line);padding-top:12px;display:flex;justify-content:space-between;gap:12px}\n")
+    out.push("@media(max-width:860px){.cards{grid-template-columns:repeat(2,1fr)}.lbl{width:120px}}\n")
+    out.push("</style></head><body><div class=\"wrap\">\n")
+    out.push("<header><h1>B-STUDIO<small>// AGENT DECK // NEURAL LINK ACTIVE</small></h1><div class=\"meta\">HOST <b>${esc(d.host)}</b><br>TADD <b>${link}</b> · bstudio <b>v${VERSION}</b></div></header>\n")
+    let pending: u64 = if d.ring_sq > d.ring_cq { d.ring_sq - d.ring_cq } else { 0u64 }
+    out.push("<div class=\"cards\">\n")
+    out.push(stat_card("tadd sessions".clone(), "${d.sessions.len()}".clone(), "--cy".clone(), "live terminals".clone()))
+    out.push(stat_card("tadd blocks".clone(), "${d.block_total}".clone(), "--gr".clone(), "recent command blocks".clone()))
+    out.push(stat_card("museum".clone(), "${d.museum_entries}".clone(), "--am".clone(), "archive entries".clone()))
+    out.push(stat_card("mail ring".clone(), "${d.ring_sq}".clone(), "--mg".clone(), "${pending} pending · ${d.ring_cq} delivered".clone()))
+    out.push(stat_card("bsup units".clone(), "${d.units.len()}".clone(), "--cy".clone(), "supervised processes".clone()))
+    out.push("</div>\n")
+    // tadd sessions
+    out.push("<section><h2>TADD // sessions</h2><table><tr><th>name</th><th>size</th><th>state</th><th>pid</th><th>panes</th><th>title</th></tr>\n")
+    for s in d.sessions.clone() {
+        let cls: str = if s.state == "alive" { "ok" } else { "err" }
+        out.push("<tr><td class=\"cy\">${esc(s.name.clone())}</td><td>${esc(s.size.clone())}</td><td class=\"${cls}\">${esc(s.state.clone())}</td><td class=\"dim\">${esc(s.pid.clone())}</td><td>${esc(s.panes.clone())}</td><td class=\"dim\">${esc(s.title.clone())}</td></tr>\n")
+    }
+    if d.sessions.len() == 0u64 {
+        out.push("<tr><td colspan=\"6\" class=\"err\">no tadd sessions (daemon not reachable or socket path wrong)</td></tr>\n")
+    }
+    out.push("</table></section>\n")
+    // tadd blocks
+    out.push("<section><h2>TADD // recent blocks</h2><table><tr><th>id</th><th>exit</th><th>time</th><th>command</th></tr>\n")
+    for b in d.blocks.clone() {
+        let ec: str = b.exit_code.clone()
+        let cls: str = if ec == "-" { "am" } else if ec == "0" { "ok" } else { "err" }
+        out.push("<tr><td class=\"dim\">${esc(b.id.clone())}</td><td class=\"${cls}\">${esc(ec)}</td><td class=\"dim\">${esc(b.duration.clone())}</td><td>${esc(b.cmd.clone())}</td></tr>\n")
+    }
+    if d.blocks.len() == 0u64 {
+        out.push("<tr><td colspan=\"4\" class=\"dim\">no blocks yet</td></tr>\n")
+    }
+    out.push("</table></section>\n")
+    // museum
+    out.push("<section><h2>MUSEUM // archive digests</h2>\n")
+    out.push(bar_rows(d.digests.clone(), "#ffb000".clone()))
+    out.push("</section>\n")
+    // buring
+    out.push("<section><h2>BURING // mail ring</h2><table><tr><th>queue</th><th>count</th></tr>\n")
+    out.push("<tr><td>sq.log submitted</td><td class=\"am\">${d.ring_sq}</td></tr>\n")
+    out.push("<tr><td>cq.log completed</td><td class=\"ok\">${d.ring_cq}</td></tr>\n")
+    out.push("<tr><td>pending</td><td class=\"${pend_cls}\">${pending}</td></tr>\n")
+    for m in d.mailboxes.clone() {
+        out.push("<tr><td>mailbox ${esc(m.0.clone())}</td><td class=\"cy\">${m.1}</td></tr>\n")
+    }
+    out.push("</table></section>\n")
+    // bsup
+    out.push("<section><h2>BSUP // units</h2><table><tr><th>unit</th><th>status</th><th>pid</th><th>restarts</th><th>policy</th></tr>\n")
+    for u in d.units.clone() {
+        let cls: str = if u.2 > 0i64 { "ok" } else { "dim" }
+        out.push("<tr><td class=\"cy\">${esc(u.0.clone())}</td><td class=\"${cls}\">${esc(u.1.clone())}</td><td class=\"dim\">${u.2}</td><td>${u.3}</td><td class=\"dim\">${esc(u.4.clone())}</td></tr>\n")
+    }
+    if d.units.len() == 0u64 {
+        out.push("<tr><td colspan=\"5\" class=\"dim\">no bsup units installed</td></tr>\n")
+    }
+    out.push("</table></section>\n")
+    out.push("<footer><span>bstudio v${VERSION} // static snapshot, regenerate with `bstudio build`</span><span>kostyk348/bstudio</span></footer>\n")
+    out.push("</div></body></html>\n")
+    out
+}
+
+pub fn demo_deck() -> Deck {
+    Deck {
+        sessions: [
+            Session { name: "agent".clone(), size: "120x32".clone(), state: "alive".clone(), pid: "21201".clone(), shell: "/bin/bash".clone(), title: "forgessa@deck:~/repos".clone(), panes: "3".clone() },
+            Session { name: "main".clone(), size: "120x32".clone(), state: "alive".clone(), pid: "21203".clone(), shell: "/bin/bash".clone(), title: "lain@deck:~".clone(), panes: "1".clone() },
+        ].to_vec(),
+        blocks: [
+            Block { id: "p0-b9".clone(), exit_code: "0".clone(), duration: "412ms".clone(), cmd: "blood test".clone() },
+            Block { id: "p0-b8".clone(), exit_code: "0".clone(), duration: "88ms".clone(), cmd: "blood build bstudio.main -o target/bstudio".clone() },
+            Block { id: "p0-b7".clone(), exit_code: "1".clone(), duration: "31ms".clone(), cmd: "blood check".clone() },
+            Block { id: "p0-b6".clone(), exit_code: "-".clone(), duration: "-".clone(), cmd: "".clone() },
+        ].to_vec(),
+        block_total: 4u64,
+        museum_entries: 83u64,
+        digests: [("lost-ideas-1980s-2000s.json".clone(), 48u64), ("rfc-graveyard.json".clone(), 22u64), ("portfolio-review.json".clone(), 13u64)].to_vec(),
+        ring_sq: 12u64,
+        ring_cq: 10u64,
+        mailboxes: [("archivessa".clone(), 7u64), ("chartessa".clone(), 3u64)].to_vec(),
+        units: [("bridge".clone(), "running".clone(), 24311i64, 2u64, "always".clone()), ("ticker".clone(), "stopped".clone(), 0i64, 0u64, "no".clone())].to_vec(),
+        host: "deck".clone(),
+        tadd_ok: true,
+    }
+}
+
+fn emit(text: str) -> u8 needs { std.sys.Stdio } {
+    if text.is_empty() {
+        return 0u8
+    }
+    try {
+        std.sys.Stdio.write_out(text)?
+        0u8
+    } catch {
+        std.sys.IoError { .. } => 1u8,
+    }
+}
+
+struct Opts {
+    cmd: str,
+    out: str,
+    sock: str,
+    session: str,
+    limit: u64,
+    museum: str,
+    ring: str,
+    bsup: str,
+}
+
+fn parse_args(args: Vec<str>) -> Result<Opts, Fail> needs { std.sys.Env } {
+    let o = Opts { cmd: "", out: "".clone(), sock: default_tadd_sock(), session: "agent".clone(), limit: 8u64, museum: default_museum(), ring: default_ring(), bsup: default_bsup() }
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a: str = args[i].clone()
+        if a == "--out" || a == "-o" || a == "--tadd-sock" || a == "--session" || a == "--limit" || a == "--museum" || a == "--ring" || a == "--bsup" {
+            if i + 1 >= args.len() {
+                return .Err(fail_msg("$a needs a value"))
+            }
+            let v: str = args[i + 1].clone()
+            if a == "--out" || a == "-o" {
+                o.out = v
+            } else if a == "--tadd-sock" {
+                o.sock = v
+            } else if a == "--session" {
+                o.session = v
+            } else if a == "--museum" {
+                o.museum = v
+            } else if a == "--ring" {
+                o.ring = v
+            } else if a == "--bsup" {
+                o.bsup = v
+            } else {
+                let parsed: Result<u64, Fail> = try {
+                    .Ok(std.num.parse_u64(v.clone())?)
+                } catch {
+                    std.Malformed { .. } => .Err(fail_msg("--limit expects a number")),
+                    std.Overflow { .. } => .Err(fail_msg("--limit is too large")),
+                }
+                match parsed {
+                    .Ok(n) => { o.limit = n }
+                    .Err(e) => { return .Err(e) }
+                }
+            }
+            i += 2u64
+        } else if o.cmd.is_empty() {
+            o.cmd = a.clone()
+            i += 1u64
+        } else {
+            return .Err(fail_msg("unexpected argument '$a'"))
+        }
+    }
+    .Ok(o)
+}
+
+fn write_out(path: str, html: str) -> Result<str, Fail> needs { std.sys.Fs } {
+    let bytes: [u8] = html
+    let n: u64 = html.len()
+    let wr: Result<(), Fail> = try {
+        std.sys.Fs.write_atomic(path.clone(), bytes)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { .. } => .Err(fail_msg("cannot write $path")),
+    }
+    match wr {
+        .Ok(_) => .Ok("wrote ${path} (${n} bytes HTML)\n"),
+        .Err(e) => .Err(e),
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let args: Vec<str> = std.os.args()
+        let o: Opts = match parse_args(args) {
+            .Ok(v) => v,
+            .Err(e) => {
+                std.sys.Stdio.eprintln("bstudio: ${e.message}")
+                return 2u8
+            }
+        }
+        if o.cmd == "help" || o.cmd == "--help" || o.cmd == "-h" {
+            return emit(USAGE)
+        }
+        if o.cmd == "--version" || o.cmd == "-V" {
+            return emit("bstudio ${VERSION}\n")
+        }
+        let target: str = if o.out.is_empty() { "studio.html".clone() } else { o.out.clone() }
+        if o.cmd == "demo" {
+            return match write_out(target.clone(), render_html(demo_deck())) {
+                .Ok(t) => emit(t),
+                .Err(e) => { std.sys.Stdio.eprintln("bstudio: ${e.message}"); 1u8 },
+            }
+        }
+        if o.cmd == "build" {
+            let deck: Deck = collect(o.sock.clone(), o.session.clone(), o.limit, o.museum.clone(), o.ring.clone(), o.bsup.clone())
+            let html: str = render_html(deck.clone())
+            return match write_out(target.clone(), html) {
+                .Ok(t) => emit("${t}sessions: ${deck.sessions.len()} · blocks: ${deck.block_total} · museum: ${deck.museum_entries} · ring sq/cq: ${deck.ring_sq}/${deck.ring_cq} · units: ${deck.units.len()}\n"),
+                .Err(e) => { std.sys.Stdio.eprintln("bstudio: ${e.message}"); 1u8 },
+            }
+        }
+        std.sys.Stdio.eprintln(USAGE)
+        2u8
+    }
+}
+
+test "parse_session and parse_block read taddctl tab output" {
+    let s: Option<Session> = parse_session("agent\t120x32\talive\tpid=21201\t/bin/bash\tlain@deck:~/repos\tpanes=3".clone())
+    match s {
+        .Some(v) => {
+            assert v.name == "agent"
+            assert v.pid == "21201"
+            assert v.panes == "3"
+            assert v.state == "alive"
+        }
+        .None => assert false,
+    }
+    let b: Option<Block> = parse_block("p0-b9\t0\t0\t412ms\techo hi".clone())
+    match b {
+        .Some(v) => {
+            assert v.id == "p0-b9"
+            assert v.exit_code == "0"
+            assert v.duration == "412ms"
+            assert v.cmd == "echo hi"
+        }
+        .None => assert false,
+    }
+    match parse_session("garbage".clone()) {
+        .Some(_) => assert false,
+        .None => (),
+    }
+    match parse_block("garbage".clone()) {
+        .Some(_) => assert false,
+        .None => (),
+    }
+}
+
+test "count_needle counts occurrences and esc escapes HTML" {
+    assert count_needle("{\"id\":1,\"id\":2}".clone(), "\"id\"".clone()) == 2u64
+    assert count_needle("".clone(), "\"id\"".clone()) == 0u64
+    assert esc("<b>&\"x\"</b>".clone()) == "&lt;b&gt;&amp;&quot;x&quot;&lt;/b&gt;"
+}
+
+test "render_html includes every panel and the stat cards" {
+    let html: str = render_html(demo_deck())
+    assert std.text.starts_with(html.clone(), "<!doctype html>")
+    assert std.text.contains(html.clone(), "TADD // sessions")
+    assert std.text.contains(html.clone(), "TADD // recent blocks")
+    assert std.text.contains(html.clone(), "MUSEUM // archive digests")
+    assert std.text.contains(html.clone(), "BURING // mail ring")
+    assert std.text.contains(html.clone(), "BSUP // units")
+    assert std.text.contains(html.clone(), ">agent</td>")
+    assert std.text.contains(html.clone(), "blood test")
+    assert std.text.contains(html.clone(), "lost-ideas-1980s-2000s.json")
+    assert std.text.contains(html.clone(), "2 pending")
+    assert std.text.contains(html.clone(), "bridge")
+    assert std.text.contains(html.clone(), "repeating-linear-gradient")
+}
+
+test "render_html marks empty state honestly" {
+    let empty = Deck { sessions: Vec.new<Session>(), blocks: Vec.new<Block>(), block_total: 0u64, museum_entries: 0u64, digests: Vec.new<(str, u64)>(), ring_sq: 0u64, ring_cq: 0u64, mailboxes: Vec.new<(str, u64)>(), units: Vec.new<(str, str, i64, u64, str)>(), host: "h".clone(), tadd_ok: false }
+    let html: str = render_html(empty)
+    assert std.text.contains(html.clone(), "no tadd sessions")
+    assert std.text.contains(html.clone(), "no blocks yet")
+    assert std.text.contains(html.clone(), "no bsup units installed")
+    assert std.text.contains(html.clone(), "TADD <b>NO LINK</b>")
+}
